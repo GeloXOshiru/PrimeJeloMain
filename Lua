@@ -1,0 +1,478 @@
+-- ═══════════════════════════════════════════════════════════════
+-- PRIME JELO - AUTO SERVER HOP EDITION
+-- ═══════════════════════════════════════════════════════════════
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local RS = game:GetService("ReplicatedStorage")
+local Run = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local CoreGui = game:GetService("CoreGui")
+
+-- ═══════════════════════════════════════════════════════════════
+-- SETTINGS
+-- ═══════════════════════════════════════════════════════════════
+
+getgenv().PJ_Settings = {
+    KillAll = true,
+    AutoPunch = true,
+    AntiKnockback = true,
+    NaNSize = true,
+    PosLock = true,
+    AutoServerHop = true,      -- Auto hop enabled
+    ServerHopInterval = 40,    -- Seconds between hops
+    MinPlayers = 15,           -- Minimum players to join
+    HitSpeed = 0.005,          -- Target switching speed
+    UseMultipleHits = true,
+    MuscleEventSpam = true,
+    PunchSpam = true,
+    Whitelist = {}
+}
+
+-- ═══════════════════════════════════════════════════════════════
+-- SERVER HOP SYSTEM
+-- ═══════════════════════════════════════════════════════════════
+
+local ServerHop = {}
+
+function ServerHop.getServers()
+    local servers = {}
+    local success, result = pcall(function()
+        local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&limit=100"
+        local response = HttpService:JSONDecode(game:HttpGet(url))
+        return response
+    end)
+    
+    if success and result and result.data then
+        for _, server in ipairs(result.data) do
+            if server.id ~= game.JobId and server.playing and server.maxPlayers then
+                table.insert(servers, {
+                    id = server.id,
+                    players = server.playing,
+                    maxPlayers = server.maxPlayers
+                })
+            end
+        end
+    end
+    
+    return servers
+end
+
+function ServerHop.findBestServer()
+    local servers = ServerHop.getServers()
+    
+    -- Sort by player count (descending)
+    table.sort(servers, function(a, b)
+        return a.players > b.players
+    end)
+    
+    -- Find server with at least MinPlayers
+    for _, server in ipairs(servers) do
+        if server.players >= getgenv().PJ_Settings.MinPlayers then
+            return server
+        end
+    end
+    
+    -- If no server with MinPlayers, return the one with most players
+    if #servers > 0 then
+        return servers[1]
+    end
+    
+    return nil
+end
+
+function ServerHop.hop()
+    if not getgenv().PJ_Settings.AutoServerHop then return end
+    
+    print("🔄 [ServerHop] Searching for new server...")
+    
+    local maxRetries = 10
+    local retryCount = 0
+    
+    while retryCount < maxRetries do
+        local server = ServerHop.findBestServer()
+        
+        if server then
+            print("🔄 [ServerHop] Found server with " .. server.players .. " players")
+            print("🔄 [ServerHop] Teleporting...")
+            
+            local success = pcall(function()
+                TeleportService:TeleportToPlaceInstance(game.PlaceId, server.id, LocalPlayer)
+            end)
+            
+            if success then
+                print("✅ [ServerHop] Teleport successful!")
+                return true
+            else
+                print("❌ [ServerHop] Teleport failed, retrying...")
+                retryCount = retryCount + 1
+            end
+        else
+            print("❌ [ServerHop] No servers found!")
+            retryCount = retryCount + 1
+            task.wait(2)
+        end
+    end
+    
+    print("❌ [ServerHop] Failed after " .. maxRetries .. " retries")
+    return false
+end
+
+function ServerHop.autoHopLoop()
+    task.wait(getgenv().PJ_Settings.ServerHopInterval)
+    
+    while getgenv().PJ_Settings.AutoServerHop do
+        task.wait(1)
+        
+        -- Check if we should hop
+        if getgenv().PJ_Settings.AutoServerHop then
+            print("⏰ [ServerHop] Auto hop triggered...")
+            ServerHop.hop()
+        end
+        
+        -- Wait for next interval
+        task.wait(getgenv().PJ_Settings.ServerHopInterval)
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- UI CREATION
+-- ═══════════════════════════════════════════════════════════════
+
+local function createUI()
+    pcall(function()
+        CoreGui:FindFirstChild("PrimeJeloUI"):Destroy()
+    end)
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "PrimeJeloUI"
+    gui.Parent = CoreGui
+
+    local main = Instance.new("Frame")
+    main.Size = UDim2.new(0, 200, 0, 200)
+    main.Position = UDim2.new(0.02, 0, 0.3, 0)
+    main.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+    main.BorderSizePixel = 0
+    main.Active = true
+    main.Draggable = true
+    main.Parent = gui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 10)
+    corner.Parent = main
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 28)
+    title.Text = "⚡ Prime Jelo ServerHop"
+    title.TextColor3 = Color3.fromRGB(0, 255, 200)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 13
+    title.Parent = main
+
+    local killsLabel = Instance.new("TextLabel")
+    killsLabel.Size = UDim2.new(1, 0, 0, 22)
+    killsLabel.Position = UDim2.new(0, 0, 0, 28)
+    killsLabel.Text = "🎯 Kills: 0"
+    killsLabel.TextColor3 = Color3.fromRGB(0, 255, 150)
+    killsLabel.BackgroundTransparency = 1
+    killsLabel.Font = Enum.Font.GothamBold
+    killsLabel.TextSize = 15
+    killsLabel.Parent = main
+
+    local targetLabel = Instance.new("TextLabel")
+    targetLabel.Size = UDim2.new(1, 0, 0, 20)
+    targetLabel.Position = UDim2.new(0, 0, 0, 50)
+    targetLabel.Text = "Target: Scanning..."
+    targetLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    targetLabel.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamMedium
+    targetLabel.TextSize = 11
+    targetLabel.Parent = main
+
+    local serverLabel = Instance.new("TextLabel")
+    serverLabel.Size = UDim2.new(1, 0, 0, 20)
+    serverLabel.Position = UDim2.new(0, 0, 0, 70)
+    serverLabel.Text = "Server: Current"
+    serverLabel.TextColor3 = Color3.fromRGB(100, 200, 255)
+    serverLabel.BackgroundTransparency = 1
+    serverLabel.Font = Enum.Font.GothamMedium
+    serverLabel.TextSize = 11
+    serverLabel.Parent = main
+
+    local statusLabel = Instance.new("TextLabel")
+    statusLabel.Size = UDim2.new(1, 0, 0, 20)
+    statusLabel.Position = UDim2.new(0, 0, 0, 90)
+    statusLabel.Text = "Status: ACTIVE"
+    statusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+    statusLabel.BackgroundTransparency = 1
+    statusLabel.Font = Enum.Font.GothamBold
+    statusLabel.TextSize = 11
+    statusLabel.Parent = main
+
+    local hopStatusLabel = Instance.new("TextLabel")
+    hopStatusLabel.Size = UDim2.new(1, 0, 0, 20)
+    hopStatusLabel.Position = UDim2.new(0, 0, 0, 110)
+    hopStatusLabel.Text = "Hop: " .. tostring(getgenv().PJ_Settings.ServerHopInterval) .. "s | Min: " .. tostring(getgenv().PJ_Settings.MinPlayers) .. "p"
+    hopStatusLabel.TextColor3 = Color3.fromRGB(255, 170, 0)
+    hopStatusLabel.BackgroundTransparency = 1
+    hopStatusLabel.Font = Enum.Font.GothamMedium
+    hopStatusLabel.TextSize = 10
+    hopStatusLabel.Parent = main
+
+    local countLabel = Instance.new("TextLabel")
+    countLabel.Size = UDim2.new(1, 0, 0, 20)
+    countLabel.Position = UDim2.new(0, 0, 0, 130)
+    countLabel.Text = "Targets: 0"
+    countLabel.TextColor3 = Color3.fromRGB(170, 170, 255)
+    countLabel.BackgroundTransparency = 1
+    countLabel.Font = Enum.Font.GothamMedium
+    countLabel.TextSize = 11
+    countLabel.Parent = main
+
+    local timerLabel = Instance.new("TextLabel")
+    timerLabel.Size = UDim2.new(1, 0, 0, 20)
+    timerLabel.Position = UDim2.new(0, 0, 0, 150)
+    timerLabel.Text = "Next Hop: " .. tostring(getgenv().PJ_Settings.ServerHopInterval) .. "s"
+    timerLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+    timerLabel.BackgroundTransparency = 1
+    timerLabel.Font = Enum.Font.GothamMedium
+    timerLabel.TextSize = 11
+    timerLabel.Parent = main
+
+    local nextHop = getgenv().PJ_Settings.ServerHopInterval
+
+    return {
+        kills = killsLabel,
+        target = targetLabel,
+        server = serverLabel,
+        status = statusLabel,
+        hopStatus = hopStatusLabel,
+        count = countLabel,
+        timer = timerLabel,
+        nextHop = nextHop
+    }
+end
+
+local ui = createUI()
+
+-- ═══════════════════════════════════════════════════════════════
+-- EXPLOIT FUNCTIONS
+-- ═══════════════════════════════════════════════════════════════
+
+local function applyNaNSize()
+    pcall(function()
+        local rEvents = RS:FindFirstChild("rEvents")
+        if rEvents then
+            local remote = rEvents:FindFirstChild("changeSpeedSizeRemote")
+            if remote then
+                remote:InvokeServer("changeSize", 0/0)
+            end
+        end
+    end)
+end
+
+local function applyAntiKnockback()
+    pcall(function()
+        if LocalPlayer.Character then
+            local hrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                pcall(function()
+                    hrp:FindFirstChild("PJ_AntiKB"):Destroy()
+                    hrp:FindFirstChild("BodyVelocity"):Destroy()
+                end)
+                
+                local bv = Instance.new("BodyVelocity")
+                bv.Name = "PJ_AntiKB"
+                bv.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+                bv.Velocity = Vector3.new(0, 0, 0)
+                bv.P = 5000
+                bv.Parent = hrp
+            end
+        end
+    end)
+end
+
+local function spamPunch()
+    if not getgenv().PJ_Settings.PunchSpam then return end
+    
+    pcall(function()
+        local punch = LocalPlayer.Backpack:FindFirstChild("Punch")
+        if not punch then punch = LocalPlayer.Character:FindFirstChild("Punch") end
+        if punch then
+            punch.Parent = LocalPlayer.Character
+            if punch:FindFirstChild("attackTime") then
+                punch.attackTime.Value = 0
+            end
+            punch:Activate()
+        end
+    end)
+end
+
+local function spamMuscleEvent()
+    if not getgenv().PJ_Settings.MuscleEventSpam then return end
+    
+    pcall(function()
+        if LocalPlayer:FindFirstChild("muscleEvent") then
+            LocalPlayer.muscleEvent:FireServer("punch", "rightHand")
+            LocalPlayer.muscleEvent:FireServer("punch", "leftHand")
+        end
+    end)
+end
+
+local function hitTarget(target)
+    if not target or not target.Character then return end
+    
+    pcall(function()
+        local targetHRP = target.Character:FindFirstChild("HumanoidRootPart")
+        if not targetHRP then return end
+        
+        local char = LocalPlayer.Character
+        if not char then return end
+        
+        local rh = char:FindFirstChild("RightHand")
+        local lh = char:FindFirstChild("LeftHand")
+        local root = char:FindFirstChild("HumanoidRootPart")
+        
+        if rh then
+            firetouchinterest(rh, targetHRP, 0)
+            firetouchinterest(rh, targetHRP, 1)
+        end
+        if lh then
+            firetouchinterest(lh, targetHRP, 0)
+            firetouchinterest(lh, targetHRP, 1)
+        end
+        if getgenv().PJ_Settings.UseMultipleHits and root then
+            firetouchinterest(root, targetHRP, 0)
+            firetouchinterest(root, targetHRP, 1)
+        end
+    end)
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- MAIN KILL LOOP
+-- ═══════════════════════════════════════════════════════════════
+
+task.spawn(function()
+    local players = {}
+    
+    while true do
+        task.wait(getgenv().PJ_Settings.HitSpeed)
+        
+        spamPunch()
+        spamMuscleEvent()
+        
+        if not getgenv().PJ_Settings.KillAll then continue end
+        
+        players = Players:GetPlayers()
+        local validTargets = 0
+        
+        pcall(function()
+            ui.count.Text = "Targets: " .. tostring(#players - 1)
+        end)
+        
+        for _, player in ipairs(players) do
+            if player ~= LocalPlayer and not getgenv().PJ_Settings.Whitelist[player.Name] then
+                validTargets = validTargets + 1
+                
+                pcall(function()
+                    ui.target.Text = "Target: " .. player.Name
+                end)
+                
+                hitTarget(player)
+            end
+        end
+        
+        if validTargets > 0 then
+            pcall(function()
+                ui.status.Text = "Status: HITTING " .. validTargets .. " TARGETS"
+                ui.status.TextColor3 = Color3.fromRGB(255, 100, 100)
+            end)
+        else
+            pcall(function()
+                ui.status.Text = "Status: SCANNING..."
+                ui.status.TextColor3 = Color3.fromRGB(255, 255, 100)
+            end)
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════
+-- SERVER HOP TIMER LOOP
+-- ═══════════════════════════════════════════════════════════════
+
+task.spawn(function()
+    local hopTimer = getgenv().PJ_Settings.ServerHopInterval
+    
+    while true do
+        task.wait(1)
+        
+        if getgenv().PJ_Settings.AutoServerHop then
+            hopTimer = hopTimer - 1
+            
+            pcall(function()
+                ui.timer.Text = "Next Hop: " .. tostring(hopTimer) .. "s"
+            end)
+            
+            if hopTimer <= 0 then
+                print("⏰ [ServerHop] Timer reached, hopping...")
+                ServerHop.hop()
+                hopTimer = getgenv().PJ_Settings.ServerHopInterval
+            end
+        else
+            pcall(function()
+                ui.timer.Text = "Next Hop: DISABLED"
+            end)
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════
+-- POSITION LOCK LOOP
+-- ═══════════════════════════════════════════════════════════════
+
+task.spawn(function()
+    local islandPos = CFrame.new(-31.8626, 6.0588, 2087.8867)
+    
+    while true do
+        task.wait()
+        
+        if getgenv().PJ_Settings.PosLock then
+            pcall(function()
+                if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+                    LocalPlayer.Character.HumanoidRootPart.CFrame = islandPos
+                end
+            end)
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════
+-- ANTI KNOCKBACK LOOP
+-- ═══════════════════════════════════════════════════════════════
+
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        
+        if getgenv().PJ_Settings.AntiKnockback then
+            applyAntiKnockback()
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════════
+-- KILL COUNTER & UI UPDATE
+-- ═══════════════════════════════════════════════════════════════
+
+task.spawn(function()
+    while true do
+        task.wait(0.3)
+        
+        pcall(function()
+            local stats = LocalPlayer:FindFirstChild("leaderstats")
+            if stats then
+                local kills = stats:FindFirstChild("Kills") or stats:FindFirstChild("Kill")
+                if kills then
+                    ui.kills.Text = "🎯 Kills: " .. tostring(kills
